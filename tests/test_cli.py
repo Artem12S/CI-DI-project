@@ -63,3 +63,79 @@ def test_internal_error_is_logged_without_terminal_traceback(tmp_path):
     journal = path.read_text(encoding="utf-8")
     assert "Traceback" in journal
     assert "RuntimeError: internal failure" in journal
+
+
+@pytest.mark.parametrize("stage", [
+    "startup", "operation", "reporting", "completion", "traceback",
+])
+def test_cli_stops_on_file_write_failure(tmp_path, stage):
+    script = """
+import logging
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+import main
+from log import StrictFileHandler
+from pytest_runner import CheckError
+
+stage, folder = sys.argv[1:]
+folder = Path(folder)
+original_configure = main.configure_log
+failures = 0
+trigger = {
+    "startup": "Журнал:",
+    "operation": "Событие шага",
+    "reporting": "завершился ошибкой",
+    "completion": "Тесты прошли",
+    "traceback": "Непредвиденная ошибка",
+}[stage]
+
+def configure(path):
+    result = original_configure(path)
+    handler = next(h for h in logging.getLogger().handlers
+                   if isinstance(h, StrictFileHandler))
+    original_write = handler.stream.write
+    def write(text):
+        global failures
+        if failures or trigger in text:
+            failures += 1
+            raise OSError("disk full")
+        return original_write(text)
+    patch.object(handler.stream, "write", side_effect=write).start()
+    return result
+
+def action(*args):
+    (folder / "started").touch()
+    if stage == "traceback":
+        raise RuntimeError("internal failure")
+    if stage == "reporting":
+        raise CheckError("Ошибка проверки")
+    logging.getLogger("operation").info("Событие шага")
+    (folder / "completed").touch()
+
+sys.argv = ["main.py", "check", "--only", "tests",
+            "--log-file", str(folder / "check.log")]
+with patch.object(main, "configure_log", configure):
+    with patch.object(main, "run_tests", action):
+        code = main.main()
+print(f"write failures={failures}")
+sys.exit(code)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, stage, str(tmp_path)],
+        cwd=MAIN.parent, capture_output=True, text=True, timeout=20,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert "Не удалось записать журнал" in result.stderr
+    assert str(tmp_path / "check.log") in result.stderr
+    assert "disk full" in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
+    assert "Тесты прошли" not in result.stderr
+    assert result.stdout.strip() == "write failures=1"
+    assert (tmp_path / "started").exists() == (stage != "startup")
+    assert (tmp_path / "completed").exists() == (stage == "completion")
+    if stage == "traceback":
+        assert "Сохранить подробности не удалось" in result.stderr
+        assert "internal failure" not in result.stderr

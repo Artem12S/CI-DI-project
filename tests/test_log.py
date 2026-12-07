@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from log import configure_log
+from errors import LogWriteError
+from log import StrictFileHandler, configure_log
 
 
 @pytest.fixture
@@ -62,3 +63,29 @@ def test_traceback_is_written_only_to_file(tmp_path, root_logger, capsys):
     journal = path.read_text(encoding="utf-8")
     assert "Traceback" in journal
     assert "ValueError: диагностика" in journal
+
+
+@pytest.mark.parametrize("method", ["write", "flush"])
+def test_log_failure_raises_custom_error(
+    tmp_path, root_logger, monkeypatch, capsys, method,
+):
+    path = configure_log(tmp_path / "check.log")
+    handler = next(
+        h for h in root_logger.handlers if isinstance(h, StrictFileHandler)
+    )
+    cause = OSError("disk full")
+
+    def fail(*args):
+        raise cause
+
+    with monkeypatch.context() as patch:
+        patch.setattr(handler.stream, method, fail)
+        with pytest.raises(
+            LogWriteError, match="Не удалось записать журнал",
+        ) as error:
+            root_logger.info("Сообщение")
+
+    assert error.value.__cause__ is cause
+    assert str(path) in str(error.value)
+    assert "disk full" in str(error.value)
+    assert "Traceback" not in capsys.readouterr().err

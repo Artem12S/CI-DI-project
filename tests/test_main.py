@@ -60,7 +60,8 @@ def test_invalid_timeout_stops_before_setup(command, monkeypatch, capsys):
     with pytest.raises(SystemExit) as error:
         cli.main()
     assert error.value.code == 2
-    assert "--test-timeout должен быть положительным" in capsys.readouterr().err
+    output = capsys.readouterr().err
+    assert "--test-timeout должен быть положительным" in output
     configure.assert_not_called()
     runner.assert_not_called()
 

@@ -5,7 +5,7 @@ import logging
 from time import monotonic
 from typing import Any
 
-from errors import ProjectToolError
+from errors import LogWriteError, ProjectToolError
 
 
 def run_step(
@@ -26,6 +26,7 @@ def run_step(
         Результат action без преобразований.
 
     Raises:
+        LogWriteError: Отказ журнала передаётся без повторной записи ошибки.
         Exception: Исходное исключение операции после записи ошибки в журнал.
         KeyboardInterrupt: Прерывание пользователем после записи в журнал.
     """
@@ -34,6 +35,8 @@ def run_step(
     start = monotonic()
     try:
         result = action(*args, **kwargs)
+    except LogWriteError:
+        raise
     except KeyboardInterrupt:
         logger.warning(
             "Проверка прервана пользователем на шаге %s через %.1f с",

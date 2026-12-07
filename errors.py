@@ -3,3 +3,7 @@
 
 class ProjectToolError(Exception):
     """Ожидаемая ошибка, которую CLI сообщает пользователю с кодом 1."""
+
+
+class LogWriteError(ProjectToolError):
+    """Ошибка записи или сброса сообщения в файл журнала."""

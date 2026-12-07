@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from errors import ProjectToolError
+from errors import LogWriteError, ProjectToolError
 import pipeline
 from pytest_runner import CheckError
 
@@ -59,3 +59,18 @@ def test_failed_step_preserves_exception_and_stops_sequence(
     else:
         assert caplog.records[1].levelno == logging.DEBUG
         assert "Ошибка шага" in caplog.records[1].message
+
+
+def test_log_failure_is_propagated_without_another_log_attempt(monkeypatch):
+    logger = Mock()
+    logging_module = Mock()
+    logging_module.getLogger.return_value = logger
+    monkeypatch.setattr(pipeline, "logging", logging_module)
+    failure = LogWriteError("Недоступен журнал")
+    action = Mock(side_effect=failure)
+
+    with pytest.raises(LogWriteError, match="Недоступен журнал") as error:
+        pipeline.run_step("Проверка", action)
+
+    assert error.value is failure
+    assert logger.method_calls == [("info", ("Запуск %s", "Проверка"), {})]
